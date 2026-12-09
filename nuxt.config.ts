@@ -35,6 +35,8 @@ export default defineNuxtConfig({
   nitro: {
     routeRules: {
       '/admin/**': { robots: false },
+      // Ancienne page (règlements sans bordereau) remplacée par le recouvrement par bordereaux
+      '/admin/commissionnement': { redirect: '/admin/recouvrements' },
       '/etudiant/**': { robots: false },
       '/partenaire/**': { robots: false },
       '/paiement': { robots: false },

@@ -88,6 +88,7 @@ model Etablissement {
   updatedAt            DateTime                  @updatedAt
   programmes           Programme[]
   contacts             EtablissementContact[]
+  bordereaux           Bordereau[]
 
   @@index([status])
   @@index([isDirectPartner])
@@ -327,6 +328,12 @@ model Candidature {
   commissionPaidAt     DateTime?
   commissionRef        String?
   commissionNotes      String?
+  /// Inscription à l'école confirmée par l'équipe : condition pour facturer la commission
+  inscritEcoleAt       DateTime?
+  inscritEcoleParNom   String?
+  /// Bordereau de recouvrement dans lequel la commission a été facturée
+  bordereauId          String?
+  bordereau            Bordereau?        @relation(fields: [bordereauId], references: [id], onDelete: SetNull)
   attestationNumber    String?           @unique
   attestationIssuedAt  DateTime?
   attestationUrl       String?
@@ -651,4 +658,78 @@ model EmailRelanceLog {
   @@index([templateId])
   @@index([sentAt])
   @@index([status])
+}
+
+/// Bordereau de recouvrement des commissions envoyé à une école partenaire.
+/// Une fois émis, son contenu (lignes, montants, coordonnées) est figé : il ne change plus.
+model Bordereau {
+  id              String           @id @default(cuid())
+  /// Numéro séquentiel par année : BRD-2026-0001
+  numero          String           @unique
+  etablissementId String
+  etablissement   Etablissement    @relation(fields: [etablissementId], references: [id])
+  /// EMIS, PAYE ou ANNULE
+  status          String           @default("EMIS")
+  nbEleves        Int
+  montantTotal    Int
+  dateEmission    DateTime         @default(now())
+  dateEcheance    DateTime
+  emisParNom      String?
+  /// Coordonnées de BourseFi et de l'école au moment de l'émission
+  emetteur        Json
+  destinataire    Json
+  paidAt          DateTime?
+  paymentMethod   String?
+  paymentRef      String?
+  cancelledAt     DateTime?
+  cancelReason    String?
+  notes           String?
+  lignes          BordereauLigne[]
+  candidatures    Candidature[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([etablissementId])
+  @@index([status])
+}
+
+/// Ligne figée d'un bordereau : un étudiant et la commission calculée à l'émission
+model BordereauLigne {
+  id                String    @id @default(cuid())
+  bordereauId       String
+  bordereau         Bordereau @relation(fields: [bordereauId], references: [id], onDelete: Cascade)
+  candidatureId     String
+  ordre             Int
+  eleveNom          String
+  telephone         String?
+  email             String?
+  formation         String
+  niveau            String?
+  attestationNumber String?
+  datePaiement      DateTime?
+  dateInscription   DateTime?
+  /// Frais de scolarité servant de base au calcul (commission en pourcentage)
+  baseCalcul        Int?
+  commissionType    String
+  commissionValue   Int
+  montant           Int
+
+  @@index([bordereauId])
+  @@index([candidatureId])
+}
+
+/// Mentions imprimées sur les bordereaux (une seule ligne, id "default"). Réservé à l'admin :
+/// volontairement hors de SiteContent, qui est renvoyé en entier par le site public.
+model RecouvrementSettings {
+  id                 String   @id @default("default")
+  raisonSociale      String   @default("BourseFi")
+  ninea              String?
+  rccm               String?
+  adresse            String?
+  telephone          String?
+  email              String?
+  modalitesPaiement  String?
+  delaiPaiementJours Int      @default(30)
+  signataire         String?
+  updatedAt          DateTime @updatedAt
 }
