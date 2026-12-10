@@ -3,7 +3,7 @@ import { prisma } from '../../../utils/prisma'
 import { elevesRecouvrement } from '../../../utils/recouvrement-data'
 
 /**
- * Vue d'ensemble du recouvrement : pour chaque école ayant des élèves payés, ce qui reste à confirmer,
+ * Vue d'ensemble du recouvrement : pour chaque école ayant des élèves avec attestation, ceux à appeler,
  * à facturer, ce qui est facturé (bordereaux émis) et ce qui est encaissé.
  */
 export default defineEventHandler(async (event) => {
@@ -27,6 +27,7 @@ export default defineEventHandler(async (event) => {
     commissionType: string
     commissionValue: number
     aConfirmer: number
+    nonInscrits: number
     aFacturer: number
     montantAFacturer: number
     nonCalculables: number
@@ -45,6 +46,7 @@ export default defineEventHandler(async (event) => {
         commissionType: e?.commissionType ?? 'FIXED_AMOUNT',
         commissionValue: e?.commissionValue ?? 0,
         aConfirmer: 0,
+        nonInscrits: 0,
         aFacturer: 0,
         montantAFacturer: 0,
         nonCalculables: 0,
@@ -59,6 +61,7 @@ export default defineEventHandler(async (event) => {
   for (const e of eleves) {
     const l = ligne(e.etablissementId)
     if (e.etat === 'A_CONFIRMER') l.aConfirmer++
+    if (e.etat === 'NON_INSCRIT') l.nonInscrits++
     if (e.etat === 'A_FACTURER') {
       l.aFacturer++
       l.montantAFacturer += e.commission.montant
@@ -78,6 +81,7 @@ export default defineEventHandler(async (event) => {
   return {
     totaux: {
       aConfirmer: lignes.reduce((s, l) => s + l.aConfirmer, 0),
+      nonInscrits: lignes.reduce((s, l) => s + l.nonInscrits, 0),
       aFacturer: lignes.reduce((s, l) => s + l.aFacturer, 0),
       montantAFacturer: lignes.reduce((s, l) => s + l.montantAFacturer, 0),
       facture: lignes.reduce((s, l) => s + l.facture, 0),

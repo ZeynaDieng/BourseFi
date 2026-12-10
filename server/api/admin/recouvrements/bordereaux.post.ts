@@ -15,7 +15,7 @@ const bodySchema = z.object({
 class Conflit extends Error {}
 
 /**
- * Émet un bordereau pour une école : élèves dont l'inscription est confirmée, pas encore facturés,
+ * Émet un bordereau pour une école : élèves avec attestation dont l'inscription est confirmée, pas encore facturés,
  * avec une commission calculable. Les lignes, montants et coordonnées sont figés à l'émission.
  */
 export default defineEventHandler(async (event) => {
@@ -35,8 +35,9 @@ export default defineEventHandler(async (event) => {
   const refus: string[] = []
   for (const id of ids) {
     const e = eleves.find((x) => x.id === id)
-    if (!e) refus.push('un élève sélectionné n’appartient pas à cette école ou n’a pas payé')
+    if (!e) refus.push('un élève sélectionné n’appartient pas à cette école ou n’a pas d’attestation')
     else if (e.etat === 'A_CONFIRMER') refus.push(`${e.eleveNom} : inscription à l’école non confirmée`)
+    else if (e.etat === 'NON_INSCRIT') refus.push(`${e.eleveNom} : indiqué « pas inscrit »`)
     else if (e.etat !== 'A_FACTURER') refus.push(`${e.eleveNom} : déjà facturé (${e.bordereau?.numero ?? 'payé'})`)
     else if (e.commission.montant <= 0) refus.push(`${e.eleveNom} : ${e.commission.probleme ?? 'commission nulle'}`)
   }

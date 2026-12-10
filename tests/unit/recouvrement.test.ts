@@ -36,6 +36,11 @@ describe('état de la commission d’un élève', () => {
     expect(etatRecouvrement({ inscritEcoleAt: new Date(), commissionStatus: 'VALIDE', bordereau: { status: 'PAYE' } })).toBe('PAYE')
   })
 
+  it('pas inscrit (au téléphone) : ni à appeler, ni facturable ; confirmé ensuite : à facturer', () => {
+    expect(etatRecouvrement({ inscritEcoleAt: null, nonInscritAt: new Date(), commissionStatus: 'EN_ATTENTE', bordereau: null })).toBe('NON_INSCRIT')
+    expect(etatRecouvrement({ inscritEcoleAt: new Date(), nonInscritAt: null, commissionStatus: 'EN_ATTENTE', bordereau: null })).toBe('A_FACTURER')
+  })
+
   it('commission marquée payée par l’ancien système : jamais refacturée', () => {
     expect(etatRecouvrement({ inscritEcoleAt: null, commissionStatus: 'VALIDE', bordereau: null })).toBe('PAYE')
   })

@@ -4,7 +4,7 @@ import { getAdminErrorMessage } from '~/utils/admin-error'
 definePageMeta({ layout: 'portal', middleware: 'admin-auth' })
 useSeoMeta({ title: 'Recouvrement des commissions — Admin BourseFi', robots: 'noindex' })
 
-type Etat = 'A_CONFIRMER' | 'A_FACTURER' | 'FACTURE' | 'PAYE'
+type Etat = 'A_CONFIRMER' | 'A_FACTURER' | 'NON_INSCRIT' | 'FACTURE' | 'PAYE'
 type LigneEcole = {
   etablissementId: string
   nom: string
@@ -12,6 +12,7 @@ type LigneEcole = {
   commissionType: string
   commissionValue: number
   aConfirmer: number
+  nonInscrits: number
   aFacturer: number
   montantAFacturer: number
   nonCalculables: number
@@ -29,6 +30,9 @@ type Eleve = {
   datePaiement: string | null
   inscritEcoleAt: string | null
   inscritEcoleParNom: string | null
+  nonInscritAt: string | null
+  appelNote: string | null
+  dernierAppelAt: string | null
   etat: Etat
   bordereau: { id: string; numero: string; status: string } | null
   commission: { montant: number; probleme: string | null; commissionType: string; commissionValue: number; baseCalcul: number | null }
@@ -61,8 +65,9 @@ type Parametres = {
 }
 
 const ETATS: Record<Etat, { label: string; cls: string }> = {
-  A_CONFIRMER: { label: 'Inscription à confirmer', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
-  A_FACTURER: { label: 'À facturer', cls: 'bg-sky-50 text-sky-800 ring-sky-200' },
+  A_CONFIRMER: { label: 'À appeler', cls: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  A_FACTURER: { label: 'Inscrit · à facturer', cls: 'bg-sky-50 text-sky-800 ring-sky-200' },
+  NON_INSCRIT: { label: 'Pas inscrit', cls: 'bg-slate-100 text-slate-600 ring-slate-200' },
   FACTURE: { label: 'Facturé', cls: 'bg-indigo-50 text-indigo-800 ring-indigo-200' },
   PAYE: { label: 'Payé', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' },
 }
@@ -114,12 +119,14 @@ async function ouvrirEcole(id: string) {
   filtreEtat.value = ''
   selection.value = []
   await chargerEcole()
+  if (compteEtat('A_CONFIRMER')) filtreEtat.value = 'A_CONFIRMER'
 }
 async function chargerEcole() {
   if (!ecoleId.value) return
   chargement.value = true
   try {
     detail.value = await $fetch(`/api/admin/recouvrements/ecoles/${ecoleId.value}`)
+    notes.value = Object.fromEntries((detail.value?.eleves ?? []).map((e) => [e.id, e.appelNote ?? '']))
   } catch (e) {
     alert(getAdminErrorMessage(e, 'Impossible de charger l’école.'))
   } finally {
@@ -144,20 +151,42 @@ function toutCocher() {
 }
 
 const action = ref(false)
-async function confirmerInscriptions(inscrit: boolean) {
-  const ids = (inscrit ? aConfirmerSel.value : aFacturerSel.value).map((e) => e.id)
+// ── Appels de vérification : l'équipe appelle l'étudiant et note s'il est inscrit ──
+type Decision = 'INSCRIT' | 'NON_INSCRIT' | 'A_APPELER'
+const notes = ref<Record<string, string>>({})
+
+async function suivi(ids: string[], body: { decision?: Decision; note?: string }) {
   if (!ids.length) return
-  if (!inscrit && !confirm(`Retirer la confirmation d’inscription de ${ids.length} élève(s) ?`)) return
   action.value = true
   try {
-    await $fetch('/api/admin/recouvrements/inscriptions', { method: 'POST', body: { candidatureIds: ids, inscrit } })
-    selection.value = []
+    await $fetch('/api/admin/recouvrements/suivi', { method: 'POST', body: { candidatureIds: ids, ...body } })
+    selection.value = selection.value.filter((id) => !ids.includes(id) || !body.decision)
     await toutRafraichir()
   } catch (e) {
     alert(getAdminErrorMessage(e))
   } finally {
     action.value = false
   }
+}
+function enregistrerNote(e: Eleve) {
+  const note = (notes.value[e.id] ?? '').trim()
+  if (note === (e.appelNote ?? '')) return
+  suivi([e.id], { note })
+}
+
+/** Numéro au format international (Sénégal : 9 chiffres commençant par 7 -> 221). */
+function numeroInternational(tel: string | null) {
+  let d = (tel || '').replace(/\D/g, '')
+  if (d.length === 9 && d.startsWith('7')) d = `221${d}`
+  return d.length >= 8 ? d : ''
+}
+const lienAppel = (e: Eleve) => (numeroInternational(e.telephone) ? `tel:+${numeroInternational(e.telephone)}` : '')
+function lienWhatsapp(e: Eleve) {
+  const num = numeroInternational(e.telephone)
+  if (!num || !detail.value) return ''
+  const prenom = e.eleveNom.split(' ')[0]
+  const msg = `Bonjour ${prenom}, ici l'équipe BourseFi. Pouvez-vous nous confirmer que vous êtes bien inscrit(e) à ${detail.value.ecole.nom} pour la formation ${e.formation} ? Merci !`
+  return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`
 }
 
 async function genererBordereau() {
@@ -269,14 +298,14 @@ async function enregistrerParametres() {
       <!-- Synthèse -->
       <div class="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div class="admin-card p-4">
-          <p class="text-xs font-semibold text-slate-500">Inscriptions à confirmer</p>
+          <p class="text-xs font-semibold text-slate-500">Étudiants à appeler</p>
           <p class="mt-1 font-headline text-2xl font-extrabold text-amber-700">{{ vue?.totaux.aConfirmer ?? 0 }}</p>
-          <p class="text-[11px] text-slate-400">élève(s) payé(s), inscription non vérifiée</p>
+          <p class="text-[11px] text-slate-400">attestation obtenue, inscription à vérifier par téléphone</p>
         </div>
         <div class="admin-card p-4">
           <p class="text-xs font-semibold text-slate-500">À facturer</p>
           <p class="mt-1 font-headline text-2xl font-extrabold text-sky-700">{{ fcfa(vue?.totaux.montantAFacturer ?? 0) }}</p>
-          <p class="text-[11px] text-slate-400">{{ vue?.totaux.aFacturer ?? 0 }} élève(s) inscrit(s), pas encore facturé(s)</p>
+          <p class="text-[11px] text-slate-400">{{ vue?.totaux.aFacturer ?? 0 }} étudiant(s) inscrit(s), pas encore facturé(s)</p>
         </div>
         <div class="admin-card p-4">
           <p class="text-xs font-semibold text-slate-500">Facturé, en attente</p>
@@ -309,7 +338,7 @@ async function enregistrerParametres() {
               <tr>
                 <th class="admin-th">École</th>
                 <th class="admin-th">Commission</th>
-                <th class="admin-th text-right">À confirmer</th>
+                <th class="admin-th text-right">À appeler</th>
                 <th class="admin-th text-right">À facturer</th>
                 <th class="admin-th text-right">Facturé</th>
                 <th class="admin-th text-right">Encaissé</th>
@@ -328,6 +357,7 @@ async function enregistrerParametres() {
                 </td>
                 <td class="admin-td text-right">
                   <span :class="e.aConfirmer ? 'font-bold text-amber-700' : 'text-slate-400'">{{ e.aConfirmer }}</span>
+                  <span v-if="e.nonInscrits" class="block text-[11px] text-slate-400">{{ e.nonInscrits }} pas inscrit(s)</span>
                 </td>
                 <td class="admin-td text-right">
                   <span v-if="e.aFacturer" class="font-bold text-sky-700">{{ fcfa(e.montantAFacturer) }}</span>
@@ -415,6 +445,7 @@ async function enregistrerParametres() {
           <NuxtLink v-else to="/admin/catalogue/partenaires" class="font-semibold text-red-600 hover:underline">non configurée — la configurer</NuxtLink>
         </div>
 
+
         <div class="flex flex-wrap gap-2 text-xs font-semibold">
           <button
             type="button"
@@ -441,34 +472,63 @@ async function enregistrerParametres() {
             <thead class="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
               <tr>
                 <th class="w-8 px-3 py-2"><input type="checkbox" :checked="toutCoche" :disabled="!selectionnables.length" @change="toutCocher"></th>
-                <th class="px-3 py-2">Élève</th>
+                <th class="px-3 py-2">Étudiant</th>
                 <th class="px-3 py-2">Formation</th>
-                <th class="px-3 py-2">Payé le</th>
-                <th class="px-3 py-2">État</th>
+                <th class="min-w-[240px] px-3 py-2">Appel de vérification</th>
                 <th class="px-3 py-2 text-right">Commission</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
               <tr v-if="!elevesAffiches.length">
-                <td colspan="6" class="px-3 py-6 text-center text-slate-500">Aucun élève.</td>
+                <td colspan="5" class="px-3 py-6 text-center text-slate-500">Aucun étudiant.</td>
               </tr>
               <tr v-for="e in elevesAffiches" :key="e.id" :class="selection.includes(e.id) ? 'bg-sky-50/60' : ''">
                 <td class="px-3 py-2 align-top">
-                  <input v-if="e.etat === 'A_CONFIRMER' || e.etat === 'A_FACTURER'" v-model="selection" type="checkbox" :value="e.id">
+                  <input v-if="e.etat === 'A_CONFIRMER' || e.etat === 'A_FACTURER'" v-model="selection" type="checkbox" :value="e.id" :aria-label="`Sélectionner ${e.eleveNom}`">
                 </td>
                 <td class="px-3 py-2 align-top">
                   <p class="font-semibold text-slate-800">{{ e.eleveNom }}</p>
-                  <p class="text-xs text-slate-500">{{ e.telephone || '—' }}<span v-if="e.email"> · {{ e.email }}</span></p>
-                  <p v-if="e.attestationNumber" class="font-mono text-[11px] text-slate-400">{{ e.attestationNumber }}</p>
+                  <p class="text-xs text-slate-500">{{ e.telephone || 'Pas de téléphone' }}<span v-if="e.email"> · {{ e.email }}</span></p>
+                  <p class="font-mono text-[11px] text-slate-400">{{ e.attestationNumber || 'Attestation' }} · {{ date(e.datePaiement) }}</p>
+                  <div v-if="e.etat === 'A_CONFIRMER' || e.etat === 'NON_INSCRIT'" class="mt-1.5 flex gap-1.5">
+                    <a v-if="lienAppel(e)" :href="lienAppel(e)" class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-primary hover:bg-slate-50">
+                      <span class="material-symbols-outlined text-[15px]">call</span>Appeler
+                    </a>
+                    <a v-if="lienWhatsapp(e)" :href="lienWhatsapp(e)" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-2 py-1 text-[11px] font-bold text-white hover:opacity-90">
+                      <span class="material-symbols-outlined text-[15px]">chat</span>WhatsApp
+                    </a>
+                  </div>
                 </td>
                 <td class="px-3 py-2 align-top text-xs text-slate-700">
                   {{ e.formation }}<span v-if="e.niveau" class="block text-slate-400">{{ e.niveau }}</span>
                 </td>
-                <td class="px-3 py-2 align-top text-xs">{{ date(e.datePaiement) }}</td>
                 <td class="px-3 py-2 align-top">
-                  <span class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1" :class="ETATS[e.etat].cls">{{ ETATS[e.etat].label }}</span>
-                  <span v-if="e.inscritEcoleAt" class="block text-[11px] text-slate-400">inscrit le {{ date(e.inscritEcoleAt) }}</span>
-                  <span v-if="e.bordereau" class="block font-mono text-[11px] text-slate-500">{{ e.bordereau.numero }}</span>
+                  <!-- À appeler : réponse en un clic -->
+                  <div v-if="e.etat === 'A_CONFIRMER'" class="flex flex-wrap gap-1.5">
+                    <button type="button" class="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50" :disabled="action" @click="suivi([e.id], { decision: 'INSCRIT' })">Inscrit ✓</button>
+                    <button type="button" class="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50" :disabled="action" @click="suivi([e.id], { decision: 'NON_INSCRIT' })">Pas inscrit ✗</button>
+                  </div>
+                  <div v-else>
+                    <span class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1" :class="ETATS[e.etat].cls">{{ ETATS[e.etat].label }}</span>
+                    <span v-if="e.inscritEcoleAt" class="block text-[11px] text-slate-400">confirmé le {{ date(e.inscritEcoleAt) }}</span>
+                    <span v-if="e.bordereau" class="block font-mono text-[11px] text-slate-500">{{ e.bordereau.numero }}</span>
+                    <div v-if="e.etat === 'NON_INSCRIT'" class="mt-1 flex gap-2 text-[11px] font-semibold">
+                      <button type="button" class="text-emerald-700 hover:underline" :disabled="action" @click="suivi([e.id], { decision: 'INSCRIT' })">Finalement inscrit</button>
+                      <button type="button" class="text-slate-500 hover:underline" :disabled="action" @click="suivi([e.id], { decision: 'A_APPELER' })">Remettre à appeler</button>
+                    </div>
+                    <button v-if="e.etat === 'A_FACTURER'" type="button" class="mt-1 block text-[11px] font-semibold text-slate-500 hover:underline" :disabled="action" @click="suivi([e.id], { decision: 'A_APPELER' })">Annuler la confirmation</button>
+                  </div>
+                  <!-- Note d'appel (« Rappeler lundi », « Ne répond pas »…) -->
+                  <input
+                    v-if="e.etat === 'A_CONFIRMER' || e.etat === 'NON_INSCRIT' || e.etat === 'A_FACTURER'"
+                    v-model="notes[e.id]"
+                    maxlength="500"
+                    class="mt-1.5 w-full rounded-lg border border-slate-200 px-2 py-1 text-[11px]"
+                    placeholder="Note d’appel (ex : rappeler lundi)"
+                    @change="enregistrerNote(e)"
+                    @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+                  >
+                  <span v-if="e.dernierAppelAt" class="block text-[10px] text-slate-400">Dernier appel : {{ date(e.dernierAppelAt) }}</span>
                 </td>
                 <td class="px-3 py-2 text-right align-top">
                   <span v-if="e.commission.montant > 0" class="font-bold">{{ fcfa(e.commission.montant) }}</span>
@@ -506,11 +566,8 @@ async function enregistrerParametres() {
             <span v-if="aFacturerSel.length"> · à facturer : <strong class="text-primary">{{ fcfa(totalSel) }}</strong></span>
           </p>
           <div class="flex flex-wrap gap-2">
-            <button v-if="aConfirmerSel.length" type="button" class="admin-btn-secondary text-xs" :disabled="action" @click="confirmerInscriptions(true)">
-              Confirmer l’inscription ({{ aConfirmerSel.length }})
-            </button>
-            <button v-if="aFacturerSel.length" type="button" class="admin-btn-ghost text-xs" :disabled="action" @click="confirmerInscriptions(false)">
-              Retirer la confirmation
+            <button v-if="aConfirmerSel.length" type="button" class="admin-btn-secondary text-xs" :disabled="action" @click="suivi(aConfirmerSel.map((e) => e.id), { decision: 'INSCRIT' })">
+              Tous inscrits ({{ aConfirmerSel.length }})
             </button>
             <button v-if="aFacturerSel.length" type="button" class="admin-btn-primary text-xs" :disabled="action" @click="genererBordereau">
               Émettre le bordereau ({{ aFacturerSel.length }})
@@ -518,7 +575,7 @@ async function enregistrerParametres() {
           </div>
         </div>
         <p v-else class="text-xs text-slate-500">
-          Cochez des élèves « Inscription à confirmer » pour confirmer leur inscription, puis des élèves « À facturer » pour émettre un bordereau.
+          Appelez chaque étudiant et répondez « Inscrit ✓ » ou « Pas inscrit ✗ ». Quand c’est fait, cochez les inscrits pour émettre le bordereau, envoyé une seule fois à l’école.
         </p>
       </template>
     </AdminDrawer>

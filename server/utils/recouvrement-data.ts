@@ -2,8 +2,17 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { calculerCommission, etatRecouvrement } from './recouvrement'
 
-/** Élèves dont les frais BourseFi sont payés : les seuls concernés par le recouvrement. */
-export const ELEVE_PAYE: Prisma.CandidatureWhereInput = { paiement: { status: 'Valide' } }
+/**
+ * Élèves qui ont obtenu leur attestation de bourse : les seuls concernés par le recouvrement.
+ * Même règle que le déblocage de l'attestation : paiement validé (« Valide » pour PayTech, « VALIDE »
+ * pour un règlement hors site ou une attestation créée par l'admin), ou dossier émis / accepté.
+ */
+export const ELEVE_ATTESTATION: Prisma.CandidatureWhereInput = {
+  OR: [
+    { paiement: { status: { in: ['Valide', 'VALIDE'] } } },
+    { status: { in: ['DOCUMENT_EMIS', 'ACCEPTE'] } },
+  ],
+}
 
 const eleveInclude = {
   paiement: { select: { amount: true, createdAt: true } },
@@ -22,7 +31,7 @@ export type EleveRecouvrement = Awaited<ReturnType<typeof elevesRecouvrement>>[n
 
 export async function elevesRecouvrement(where: Prisma.CandidatureWhereInput) {
   const rows = await prisma.candidature.findMany({
-    where: { AND: [ELEVE_PAYE, where] },
+    where: { AND: [ELEVE_ATTESTATION, where] },
     include: eleveInclude,
     orderBy: [{ inscritEcoleAt: 'asc' }, { createdAt: 'asc' }],
   })
@@ -48,6 +57,9 @@ export async function elevesRecouvrement(where: Prisma.CandidatureWhereInput) {
       fraisDossier: c.paiement?.amount ?? 0,
       inscritEcoleAt: c.inscritEcoleAt,
       inscritEcoleParNom: c.inscritEcoleParNom,
+      nonInscritAt: c.nonInscritAt,
+      appelNote: c.appelNote,
+      dernierAppelAt: c.dernierAppelAt,
       etat,
       bordereau: c.bordereau,
       commission: calcul,

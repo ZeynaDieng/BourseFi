@@ -1,6 +1,7 @@
 import { requireRole } from '../../../../../utils/auth'
 import { prisma } from '../../../../../utils/prisma'
 import { montantEnLettres } from '../../../../../utils/recouvrement'
+import { documentImages, escHtml } from '../../../../../utils/document-assets'
 
 type Emetteur = {
   raisonSociale: string
@@ -14,9 +15,7 @@ type Emetteur = {
 }
 type Destinataire = { nom: string; ville?: string | null; adresse?: string | null; telephone?: string | null; email?: string | null }
 
-const esc = (v: unknown) =>
-  String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
-// Séparateur de milliers en espace insécable classique : l'espace fine de toLocaleString ne s'affiche pas partout
+const esc = escHtml
 const fcfa = (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')}\u00a0FCFA`
 const date = (d: Date | null | undefined) =>
   d ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Africa/Dakar' }) : '—'
@@ -45,27 +44,7 @@ export default defineEventHandler(async (event) => {
   const em = b.emetteur as Emetteur
   const de = b.destinataire as Destinataire
 
-  // Logo, signature et cachet embarqués : document autonome, imprimable hors ligne
-  let logo = ''
-  let signature = ''
-  let cachet = ''
-  try {
-    const fs = await import('node:fs')
-    const path = await import('node:path')
-    const logoPath = path.resolve(process.cwd(), 'public/boursefi-logo.png')
-    if (fs.existsSync(logoPath)) logo = `data:image/png;base64,${fs.readFileSync(logoPath).toString('base64')}`
-  } catch { /* logo facultatif */ }
-  try {
-    const assets = useStorage('assets:server')
-    const png = async (key: string) => {
-      const raw = await assets.getItemRaw(key)
-      return raw ? `data:image/png;base64,${Buffer.from(raw).toString('base64')}` : ''
-    }
-    signature = await png('attestation:signature-officielle.png')
-    cachet = await png('attestation:cachet-officiel.png')
-  } catch (err) {
-    console.warn('Bordereau : signature/cachet introuvables dans server/assets', err)
-  }
+  const { logo, signature, cachet } = await documentImages()
 
   const identite = [
     em.ninea ? `NINEA : ${esc(em.ninea)}` : '',

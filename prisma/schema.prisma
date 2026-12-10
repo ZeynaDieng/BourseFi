@@ -331,6 +331,11 @@ model Candidature {
   /// Inscription à l'école confirmée par l'équipe : condition pour facturer la commission
   inscritEcoleAt       DateTime?
   inscritEcoleParNom   String?
+  /// L'étudiant a dit au téléphone qu'il ne s'est pas inscrit : il n'est plus à appeler ni facturable
+  nonInscritAt         DateTime?
+  /// Suivi des appels de vérification (« Rappeler lundi », « Ne répond pas »…)
+  appelNote            String?
+  dernierAppelAt       DateTime?
   /// Bordereau de recouvrement dans lequel la commission a été facturée
   bordereauId          String?
   bordereau            Bordereau?        @relation(fields: [bordereauId], references: [id], onDelete: SetNull)

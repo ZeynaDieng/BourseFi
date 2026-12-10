@@ -1,7 +1,7 @@
 /**
  * Recouvrement des commissions auprès des écoles partenaires : règles de calcul et de facturation.
- * Un élève est facturable quand il a payé ses frais BourseFi ET que l'équipe a confirmé son inscription
- * à l'école. La commission suit le réglage de l'école (montant fixe par élève ou pourcentage de la
+ * Un élève est facturable quand il a obtenu son attestation de bourse ET que l'équipe a confirmé, en
+ * l'appelant, son inscription à l'école. La commission suit le réglage de l'école (montant fixe par élève ou pourcentage de la
  * scolarité) et est figée dans le bordereau au moment de son émission.
  */
 
@@ -50,17 +50,19 @@ export function calculerCommission(
   return { ...base, montant: ecole.commissionValue, baseCalcul: null, probleme: null }
 }
 
-export type EtatRecouvrement = 'A_CONFIRMER' | 'A_FACTURER' | 'FACTURE' | 'PAYE'
+export type EtatRecouvrement = 'A_CONFIRMER' | 'NON_INSCRIT' | 'A_FACTURER' | 'FACTURE' | 'PAYE'
 
-/** Où en est la commission d'un élève dont les frais BourseFi sont payés. */
+/** Où en est la commission d'un élève qui a obtenu son attestation. */
 export function etatRecouvrement(c: {
   inscritEcoleAt: Date | string | null
+  nonInscritAt?: Date | string | null
   commissionStatus: string
   bordereau: { status: string } | null
 }): EtatRecouvrement {
   if (c.bordereau?.status === 'PAYE' || c.commissionStatus === 'VALIDE') return 'PAYE'
   if (c.bordereau?.status === 'EMIS') return 'FACTURE'
-  return c.inscritEcoleAt ? 'A_FACTURER' : 'A_CONFIRMER'
+  if (c.inscritEcoleAt) return 'A_FACTURER'
+  return c.nonInscritAt ? 'NON_INSCRIT' : 'A_CONFIRMER'
 }
 
 export function numeroBordereau(annee: number, sequence: number) {
