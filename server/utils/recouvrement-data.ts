@@ -4,12 +4,12 @@ import { calculerCommission, etatRecouvrement } from './recouvrement'
 
 /**
  * Élèves qui ont obtenu leur attestation de bourse : les seuls concernés par le recouvrement.
- * Même règle que le déblocage de l'attestation : paiement validé (« Valide » pour PayTech, « VALIDE »
- * pour un règlement hors site ou une attestation créée par l'admin), ou dossier émis / accepté.
+ * Même règle que le déblocage de l'attestation : paiement validé, ou dossier émis / accepté
+ * (attestation créée en agence, formation sans frais).
  */
 export const ELEVE_ATTESTATION: Prisma.CandidatureWhereInput = {
   OR: [
-    { paiement: { status: { in: ['Valide', 'VALIDE'] } } },
+    { paiement: { status: 'Valide' } },
     { status: { in: ['DOCUMENT_EMIS', 'ACCEPTE'] } },
   ],
 }

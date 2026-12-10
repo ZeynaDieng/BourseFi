@@ -35,7 +35,7 @@ export default defineEventHandler(async (event) => {
     paiement = await prisma.paiement.update({
       where: { id: candidature.paiement.id },
       data: {
-        status: 'VALIDE',
+        status: 'Valide',
         method,
         amount,
         provider: 'manual_admin',
@@ -52,7 +52,7 @@ export default defineEventHandler(async (event) => {
         method,
         amount,
         currency: candidature.programme.devise || 'FCFA',
-        status: 'VALIDE',
+        status: 'Valide',
         provider: 'manual_admin',
         refCommand,
       }

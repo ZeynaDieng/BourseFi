@@ -165,7 +165,7 @@ export default defineEventHandler(async (event) => {
       method,
       amount: finalAmount,
       currency: programme.devise || 'FCFA',
-      status: 'VALIDE',
+      status: 'Valide',
       provider: 'manual_admin_direct',
       refCommand,
     },

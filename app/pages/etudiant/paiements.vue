@@ -11,8 +11,9 @@ const pendingCandidatures = computed(() =>
 )
 
 function statusTone(status: string) {
-  if (status === 'VALIDE' || status === 'COMPLETED') return 'bg-emerald-50 text-emerald-800'
-  if (status === 'EN_ATTENTE' || status === 'PENDING') return 'bg-amber-50 text-amber-900'
+  if (status === 'Valide') return 'bg-emerald-50 text-emerald-800'
+  if (status === 'EN_ATTENTE') return 'bg-amber-50 text-amber-900'
+  if (status === 'Annule' || status === 'Echec') return 'bg-red-50 text-red-700'
   return 'bg-slate-100 text-slate-700'
 }
 
