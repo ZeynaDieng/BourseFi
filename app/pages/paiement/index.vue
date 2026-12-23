@@ -93,13 +93,15 @@ const paytechUrl = ref('')
 const paymentStarted = ref(false)
 // « Payer avec un autre moyen » (Bictorys) : proposé seulement si la passerelle de secours est active
 const autreMoyen = ref(false)
+// Paiement en ligne indisponible (passerelles en panne ou suspendues) : service commercial
+const paymentUnavailable = ref(false)
 
 const canPay = computed(
   () => !!dossier.value && dossier.value.status === 'EN_ATTENTE_PAIEMENT',
 )
 
 const showCheckout = computed(
-  () => canPay.value && !isPaid.value && !confirmingPayment.value && !cancelled.value,
+  () => canPay.value && !isPaid.value && !confirmingPayment.value && !cancelled.value && !paymentUnavailable.value,
 )
 
 // « Je ne peux pas payer maintenant » : le motif est transmis à l'équipe et la réponse s'adapte
@@ -112,7 +114,7 @@ const BLOCAGE_OPTIONS: { value: BlocageReason; label: string; icon: string }[] =
 const blocageOpen = ref(false)
 const blocageReason = ref<BlocageReason | null>(null)
 const blocageSending = ref(false)
-const { cleanWhatsappNumber: boursefiWhatsapp } = useBoursefiContact()
+const { cleanWhatsappNumber: boursefiWhatsapp, phoneTelUrl: boursefiTelUrl } = useBoursefiContact()
 
 async function chooseBlocage(reason: BlocageReason) {
   if (!candidatureId.value) return
@@ -145,6 +147,41 @@ const supportWhatsappUrl = computed(() => {
   return `https://wa.me/${boursefiWhatsapp.value || '221771133926'}?text=${encodeURIComponent(text)}`
 })
 
+/** Message WhatsApp pré-rempli pour finaliser l'inscription avec le service commercial. */
+const commercialWhatsappUrl = computed(() => {
+  const d = dossier.value
+  const lignes = [
+    'Bonjour BourseFi, voici la capture de mon paiement des frais de dossier (le paiement en ligne ne fonctionnait pas).',
+    d ? `Nom : ${d.fullName}` : '',
+    d ? `Formation : ${d.programmeTitre}${d.etablissementNom ? ` (${d.etablissementNom})` : ''}` : '',
+    d ? `Frais de dossier : ${totalFcfa.value.toLocaleString('fr-FR')} ${devise.value}` : '',
+    `Réf. dossier : ${candidatureId.value}`,
+  ].filter(Boolean)
+  return `https://wa.me/${boursefiWhatsapp.value || '221771133926'}?text=${encodeURIComponent(lignes.join('\n'))}`
+})
+
+/** Numéro BourseFi affiché sans indicatif : 77 113 39 26 */
+const commercialNumero = computed(() => {
+  const n = boursefiWhatsapp.value || '221771133926'
+  const local = n.startsWith('221') ? n.slice(3) : n
+  return local.length === 9 ? local.replace(/(\d{2})(\d{3})(\d{2})(\d{2})/, '$1 $2 $3 $4') : local
+})
+const numeroCopie = ref(false)
+async function copierNumero() {
+  try {
+    await navigator.clipboard.writeText(commercialNumero.value.replace(/\s/g, ''))
+    numeroCopie.value = true
+    window.setTimeout(() => { numeroCopie.value = false }, 2000)
+  } catch {
+    numeroCopie.value = false
+  }
+}
+
+function retryOnlinePayment() {
+  paymentUnavailable.value = false
+  paymentError.value = ''
+}
+
 function openPaytechModal(url: string) {
   paytechUrl.value = url
   showPaytechModal.value = true
@@ -171,6 +208,12 @@ async function submitPayment(gateway?: 'bictorys') {
       },
     })
     isPaying.value = false
+    if (res?.provider === 'contact') {
+      // Paiement en ligne suspendu par BourseFi
+      paymentStarted.value = false
+      paymentUnavailable.value = true
+      return
+    }
     if (!res?.redirectUrl) {
   paymentStarted.value = false
   paymentError.value = 'Réponse inattendue de la passerelle de paiement.'
@@ -189,10 +232,18 @@ async function submitPayment(gateway?: 'bictorys') {
       confirmingPayment.value = true
       pollStatus()
     }
-  } catch {
+  } catch (err) {
     paymentStarted.value = false
-    paymentError.value = 'Impossible d’initier le paiement. Réessayez dans un instant.'
     isPaying.value = false
+    const status = (err as { statusCode?: number; status?: number })?.statusCode
+      ?? (err as { status?: number })?.status
+    if (status && status < 500) {
+      paymentError.value = (err as { data?: { statusMessage?: string } })?.data?.statusMessage
+        || 'Impossible d’initier le paiement. Réessayez dans un instant.'
+      return
+    }
+    // Passerelles en panne ou injoignables : on ne laisse pas l'étudiant sans solution
+    paymentUnavailable.value = true
   }
 }
 
@@ -431,6 +482,66 @@ useSeoMeta({ title: 'Paiement  BourseFi' })
           Mon espace
         </NuxtLink>
       </div>
+    </div>
+
+    <!-- Paiement en ligne indisponible : paiement au numéro BourseFi + capture sur WhatsApp -->
+    <div v-else-if="paymentUnavailable && canPay" class="mx-auto flex max-w-lg flex-col items-center px-4 py-12 text-center sm:px-6">
+      <div class="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+        <span class="material-symbols-outlined text-[44px]">support_agent</span>
+      </div>
+      <h1 class="font-headline text-2xl font-extrabold text-primary">Le paiement en ligne est momentanément indisponible</h1>
+      <p class="mt-3 text-slate-600">Votre dossier est bien enregistré. Vous pouvez régler vos frais de dossier directement à BourseFi :</p>
+
+      <ol class="mt-6 w-full space-y-3 text-left">
+        <li class="flex gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary font-bold text-white">1</span>
+          <div class="min-w-0">
+            <p class="font-semibold text-primary">
+              Payez <span class="whitespace-nowrap">{{ totalFcfa.toLocaleString('fr-FR') }} {{ devise }}</span>
+              par Wave ou Orange Money au
+            </p>
+            <div class="mt-2 flex flex-wrap items-center gap-2">
+              <span class="whitespace-nowrap font-headline text-2xl font-extrabold tracking-wide text-primary">{{ commercialNumero }}</span>
+              <button
+                type="button"
+                class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
+                @click="copierNumero"
+              >
+                {{ numeroCopie ? 'Copié ✓' : 'Copier le numéro' }}
+              </button>
+            </div>
+          </div>
+        </li>
+        <li class="flex gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary font-bold text-white">2</span>
+          <div class="min-w-0">
+            <p class="font-semibold text-primary">Envoyez la capture de votre paiement sur WhatsApp au même numéro</p>
+            <p class="mt-1 text-xs text-slate-500">Nous validons votre dossier et vous recevez votre attestation.</p>
+          </div>
+        </li>
+      </ol>
+
+      <div class="mt-6 flex w-full flex-col gap-3">
+        <a
+          :href="commercialWhatsappUrl"
+          target="_blank"
+          rel="noopener"
+          class="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-6 py-4 font-bold text-white shadow-sm transition hover:opacity-95"
+        >
+          <span class="material-symbols-outlined text-[22px]">photo_camera</span>
+          Envoyer ma capture sur WhatsApp
+        </a>
+        <a
+          :href="boursefiTelUrl"
+          class="flex items-center justify-center gap-2 rounded-xl border-2 border-primary bg-white px-6 py-4 font-bold text-primary transition hover:bg-slate-50"
+        >
+          <span class="material-symbols-outlined text-[22px]">call</span>
+          Une question ? Appelez-nous
+        </a>
+      </div>
+      <button type="button" class="mt-6 text-sm font-semibold text-slate-500 underline" @click="retryOnlinePayment">
+        Réessayer le paiement en ligne
+      </button>
     </div>
 
     <!-- Dossier indisponible -->

@@ -12,6 +12,7 @@ import { prisma } from './prisma'
  *   AUTO     PayTech, Bictorys en secours (disjoncteur actif)
  *   PAYTECH  PayTech seul (Bictorys seulement si PayTech n'est pas configuré)
  *   BICTORYS Bictorys d'abord, PayTech en secours (maintenance annoncée de PayTech)
+ *   CONTACT  paiement en ligne suspendu : l'étudiant est invité à contacter le service commercial
  */
 
 export const FAILURE_THRESHOLD = 3
@@ -19,8 +20,10 @@ export const FAILURE_WINDOW_MS = 10 * 60_000
 export const COOLDOWN_MS = 15 * 60_000
 /** Au-delà, PayTech est considéré en panne et l'étudiant part sur Bictorys. */
 export const PAYTECH_TIMEOUT_MS = 8_000
+/** Sans secours, on attend un peu plus avant de proposer le service commercial. */
+export const PAYTECH_SOLO_TIMEOUT_MS = 15_000
 
-export const PASSERELLES = ['AUTO', 'PAYTECH', 'BICTORYS'] as const
+export const PASSERELLES = ['AUTO', 'PAYTECH', 'BICTORYS', 'CONTACT'] as const
 export type Passerelle = (typeof PASSERELLES)[number]
 export type Gateway = 'paytech' | 'bictorys'
 
@@ -102,7 +105,9 @@ export function gatewayOrder(opts: {
   const ready = (g: Gateway) => (g === 'paytech' ? paytechReady : bictorysReady)
 
   let order: Gateway[]
-  if (passerelle === 'PAYTECH') {
+  if (passerelle === 'CONTACT') {
+    order = []
+  } else if (passerelle === 'PAYTECH') {
     // PayTech seul : Bictorys uniquement si PayTech n'est pas configuré du tout
     order = paytechReady ? ['paytech'] : ['bictorys']
   } else if (passerelle === 'BICTORYS' || prefer === 'bictorys') {

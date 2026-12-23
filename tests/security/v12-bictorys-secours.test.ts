@@ -151,7 +151,8 @@ describe('V12 — initiation : PayTech puis Bictorys en secours', () => {
       expect(res.status).toBe(502)
     }
     expect(paytechCalls()).toHaveLength(4)
-    expect(paytechCalls()[0].opts.timeout).toBeUndefined()
+    // Sans secours : 15 s d'attente au plus, puis l'étudiant est orienté vers le service commercial
+    expect(paytechCalls()[0].opts.timeout).toBe(15000)
     expect(bictorysCalls()).toHaveLength(0)
   })
 
@@ -273,13 +274,35 @@ describe('V12 — choix de l’étudiant et réglage admin', () => {
     const res = await call('POST', '/api/paiements/initier', { cookie, body: { candidatureId: candidature.id } })
     expect(res.status).toBe(502)
     expect(bictorysCalls()).toHaveLength(0)
-    expect((await call('GET', '/api/paiements/passerelles')).body).toEqual({ autreMoyen: false })
+    expect((await call('GET', '/api/paiements/passerelles')).body).toEqual({ autreMoyen: false, enLigne: true })
   })
 
   it('le bouton est proposé en automatique, pas sans clés Bictorys', async () => {
-    expect((await call('GET', '/api/paiements/passerelles')).body).toEqual({ autreMoyen: true })
+    expect((await call('GET', '/api/paiements/passerelles')).body).toEqual({ autreMoyen: true, enLigne: true })
     delete process.env.BICTORYS_API_KEY
-    expect((await call('GET', '/api/paiements/passerelles')).body).toEqual({ autreMoyen: false })
+    expect((await call('GET', '/api/paiements/passerelles')).body).toEqual({ autreMoyen: false, enLigne: true })
+  })
+
+  it('mode « Contact commercial » : aucune passerelle appelée, l’étudiant est orienté', async () => {
+    expect((await setPasserelle('CONTACT')).status).toBe(200)
+    const { candidature, cookie } = await dossier()
+    const res = await call('POST', '/api/paiements/initier', { cookie, body: { candidatureId: candidature.id } })
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ ok: false, provider: 'contact' })
+    expect(fetchCalls).toHaveLength(0)
+    expect(db().paiements).toHaveLength(0)
+    // même le bouton « autre moyen » ne contourne pas la suspension
+    const forced = await call('POST', '/api/paiements/initier', {
+      cookie,
+      body: { candidatureId: candidature.id, gateway: 'bictorys' },
+    })
+    expect(forced.body.provider).toBe('contact')
+    expect((await call('GET', '/api/paiements/passerelles')).body).toEqual({ autreMoyen: false, enLigne: false })
+  })
+
+  it('le mode « Contact commercial » ne demande pas les clés Bictorys', async () => {
+    delete process.env.BICTORYS_API_KEY
+    expect((await setPasserelle('CONTACT')).status).toBe(200)
   })
 
   it('« Bictorys seul » refusé tant que Bictorys n’est pas configuré', async () => {

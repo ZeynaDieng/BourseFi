@@ -12,6 +12,7 @@ import {
 import { finalizePaiement } from '../../utils/paiement-finalize'
 import { createCharge, isBictorysConfigured, mapMethodToBictorysType } from '../../utils/bictorys'
 import {
+  PAYTECH_SOLO_TIMEOUT_MS,
   PAYTECH_TIMEOUT_MS,
   gatewayOrder,
   getPasserelle,
@@ -83,6 +84,13 @@ export default defineEventHandler(async (event) => {
     : effectiveFraisDossier
   if (total === null || total <= 0) {
     throw createError({ statusCode: 400, statusMessage: 'Aucun frais de dossier a regler.' })
+  }
+
+  // Paiement en ligne suspendu par l'admin : l'étudiant est orienté vers le service commercial.
+  const passerelle = await getPasserelle()
+  if (passerelle === 'CONTACT') {
+    console.log('[paiement] paiement en ligne suspendu -> service commercial', { candidatureId: candidature.id })
+    return { ok: false, provider: 'contact' as const }
   }
 
   console.log('[paytech] initier', {
@@ -175,7 +183,7 @@ export default defineEventHandler(async (event) => {
   const cancelUrl = `${returnBase}&status=cancel`
 
   const order = gatewayOrder({
-    passerelle: await getPasserelle(),
+    passerelle,
     paytechReady,
     bictorysReady,
     prefer: parsed.data.gateway
@@ -203,7 +211,7 @@ export default defineEventHandler(async (event) => {
           lastName: candidature.lastName
         },
         // Avec un secours disponible, on n'attend pas indéfiniment un PayTech en panne.
-        timeoutMs: hasFallback ? PAYTECH_TIMEOUT_MS : undefined
+        timeoutMs: hasFallback ? PAYTECH_TIMEOUT_MS : PAYTECH_SOLO_TIMEOUT_MS
       })
 
       if (result.success && result.redirectUrl) {

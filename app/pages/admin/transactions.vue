@@ -56,7 +56,7 @@ type TransactionsResponse = {
 const { data, refresh } = await useFetch<TransactionsResponse>('/api/admin/transactions')
 
 // ── Passerelle de paiement (PayTech / Bictorys) ─────────────────────────────
-type Passerelle = 'AUTO' | 'PAYTECH' | 'BICTORYS'
+type Passerelle = 'AUTO' | 'PAYTECH' | 'BICTORYS' | 'CONTACT'
 type PasserelleEtat = {
   passerelle: Passerelle
   paytech: { configured: boolean; tripped: boolean; trippedAt: string | null; retryAt: string | null; recentFailures: number; lastFailureAt: string | null }
@@ -67,6 +67,7 @@ const PASSERELLE_OPTIONS: { value: Passerelle; label: string }[] = [
   { value: 'AUTO', label: 'Automatique' },
   { value: 'PAYTECH', label: 'PayTech seul' },
   { value: 'BICTORYS', label: 'Bictorys seul' },
+  { value: 'CONTACT', label: 'Contact commercial' },
 ]
 const { data: passerelleEtat, refresh: refreshPasserelle } = await useFetch<PasserelleEtat>('/api/admin/transactions/passerelle')
 const passerelleSaving = ref(false)
@@ -81,6 +82,7 @@ const paytechEtat = computed(() => {
   const e = passerelleEtat.value
   if (!e) return { tone: 'bg-slate-300', text: '', alert: false }
   if (!e.paytech.configured) return { tone: 'bg-slate-300', text: 'non configuré', alert: false }
+  if (e.passerelle === 'CONTACT') return { tone: 'bg-slate-300', text: 'suspendu', alert: false }
   if (e.paytech.tripped) {
     return { tone: 'bg-red-500', text: `en panne depuis ${heure(e.paytech.trippedAt)} · nouvel essai à ${heure(e.paytech.retryAt)}`, alert: true }
   }
@@ -95,6 +97,7 @@ const bictorysEtat = computed(() => {
   const e = passerelleEtat.value
   if (!e || !e.bictorys.configured) return { tone: 'bg-slate-300', text: 'non configuré (clés absentes du .env)' }
   if (e.passerelle === 'PAYTECH') return { tone: 'bg-slate-300', text: 'désactivé' }
+  if (e.passerelle === 'CONTACT') return { tone: 'bg-slate-300', text: 'suspendu' }
   if (e.passerelle === 'BICTORYS') return { tone: 'bg-emerald-500', text: 'utilisé en premier' }
   if (e.paytech.tripped) return { tone: 'bg-emerald-500', text: 'prend le relais' }
   return { tone: 'bg-emerald-500', text: 'prêt en secours' }
@@ -306,8 +309,14 @@ function statusClass(status: string) {
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="min-w-0">
             <p class="text-sm font-bold text-primary">Passerelle de paiement</p>
-            <p class="mt-1 text-xs text-slate-500">
+            <p v-if="passerelleEtat.passerelle === 'CONTACT'" class="mt-1 text-xs font-semibold text-amber-700">
+              Paiement en ligne suspendu : au moment de payer, les étudiants sont invités à payer par Wave ou Orange Money
+              au numéro BourseFi et à envoyer la capture sur WhatsApp. À réception, validez le dossier dans Candidatures
+              avec « Valider le paiement externe ».
+            </p>
+            <p v-else class="mt-1 text-xs text-slate-500">
               En automatique, le site essaie PayTech et bascule sur Bictorys si PayTech ne répond pas.
+              Si aucune passerelle ne répond, l’étudiant est invité à payer au numéro BourseFi et à envoyer la capture sur WhatsApp.
             </p>
             <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
               <span class="inline-flex items-center gap-1.5">
@@ -326,7 +335,7 @@ function statusClass(status: string) {
             </div>
             <p v-if="passerelleError" class="mt-2 text-xs font-medium text-red-600">{{ passerelleError }}</p>
           </div>
-          <div class="grid w-full grid-cols-3 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold sm:inline-flex sm:w-auto sm:text-sm">
+          <div class="grid w-full grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold sm:inline-flex sm:w-auto sm:text-sm">
             <button
               v-for="opt in PASSERELLE_OPTIONS"
               :key="opt.value"

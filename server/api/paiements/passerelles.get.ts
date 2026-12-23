@@ -6,6 +6,7 @@ import { getPasserelle } from '../../utils/payment-gateway'
  * Rien de sensible : seulement un booléen.
  */
 export default defineEventHandler(async () => {
-  const autreMoyen = isBictorysConfigured() && (await getPasserelle()) !== 'PAYTECH'
-  return { autreMoyen }
+  const passerelle = await getPasserelle()
+  const autreMoyen = isBictorysConfigured() && passerelle !== 'PAYTECH' && passerelle !== 'CONTACT'
+  return { autreMoyen, enLigne: passerelle !== 'CONTACT' }
 })
