@@ -19,7 +19,8 @@ export async function syncPaytechPaymentIfPending(paiementId: string): Promise<{
     return { synced: false, status: paiement.status }
   }
 
-  if (!isPaytechConfigured() || !paiement.token) {
+  // Les paiements Bictorys sont validés par leur webhook (pas d'interrogation possible ici).
+  if (paiement.provider !== 'paytech' || !isPaytechConfigured() || !paiement.token) {
     return { synced: false, status: paiement.status }
   }
 

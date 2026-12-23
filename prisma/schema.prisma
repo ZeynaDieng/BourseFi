@@ -738,3 +738,12 @@ model RecouvrementSettings {
   signataire         String?
   updatedAt          DateTime @updatedAt
 }
+
+/// Réglage de la passerelle de paiement (singleton id "default"), modifiable dans Admin → Paiements.
+model PaiementSettings {
+  id         String   @id @default("default")
+  /// AUTO : PayTech puis Bictorys en secours · PAYTECH : PayTech seul · BICTORYS : Bictorys d'abord
+  passerelle String   @default("AUTO")
+  updatedBy  String?
+  updatedAt  DateTime @updatedAt
+}

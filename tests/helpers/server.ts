@@ -26,6 +26,11 @@ import connexionCode from '../../server/api/auth/connexion-code.post'
 import connexionCodeVerifier from '../../server/api/auth/connexion-code-verifier.post'
 import attestationWhatsapp from '../../server/api/admin/candidatures/[id]/attestation-whatsapp.post'
 import adminCandidaturePatch from '../../server/api/admin/candidatures/[id].patch'
+import paiementInitier from '../../server/api/paiements/initier.post'
+import bictorysWebhook from '../../server/api/paiements/bictorys/webhook.post'
+import passerellesEtudiant from '../../server/api/paiements/passerelles.get'
+import passerelleAdminGet from '../../server/api/admin/transactions/passerelle.get'
+import passerelleAdminPut from '../../server/api/admin/transactions/passerelle.put'
 
 const router = createRouter()
 router.post('/api/auth/register', register)
@@ -49,6 +54,11 @@ router.post('/api/auth/connexion-code', connexionCode)
 router.post('/api/auth/connexion-code-verifier', connexionCodeVerifier)
 router.post('/api/admin/candidatures/:id/attestation-whatsapp', attestationWhatsapp)
 router.patch('/api/admin/candidatures/:id', adminCandidaturePatch)
+router.post('/api/paiements/initier', paiementInitier)
+router.post('/api/paiements/bictorys/webhook', bictorysWebhook)
+router.get('/api/paiements/passerelles', passerellesEtudiant)
+router.get('/api/admin/transactions/passerelle', passerelleAdminGet)
+router.put('/api/admin/transactions/passerelle', passerelleAdminPut)
 
 const app = createApp()
 app.use(router)

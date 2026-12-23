@@ -70,6 +70,8 @@ type RequestPaymentInput = {
     firstName?: string
     lastName?: string
   }
+  /** Délai maximal d'attente de PayTech (ms). */
+  timeoutMs?: number
 }
 
 type RequestPaymentResult = {
@@ -120,7 +122,8 @@ export async function requestPayment(input: RequestPaymentInput): Promise<Reques
         API_KEY: apiKey,
         API_SECRET: apiSecret
       },
-      body
+      body,
+      ...(input.timeoutMs ? { timeout: input.timeoutMs } : {})
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erreur réseau PayTech'

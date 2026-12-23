@@ -55,6 +55,65 @@ type TransactionsResponse = {
 
 const { data, refresh } = await useFetch<TransactionsResponse>('/api/admin/transactions')
 
+// ── Passerelle de paiement (PayTech / Bictorys) ─────────────────────────────
+type Passerelle = 'AUTO' | 'PAYTECH' | 'BICTORYS'
+type PasserelleEtat = {
+  passerelle: Passerelle
+  paytech: { configured: boolean; tripped: boolean; trippedAt: string | null; retryAt: string | null; recentFailures: number; lastFailureAt: string | null }
+  bictorys: { configured: boolean }
+  trenteJours: { paytech: number; bictorys: number }
+}
+const PASSERELLE_OPTIONS: { value: Passerelle; label: string }[] = [
+  { value: 'AUTO', label: 'Automatique' },
+  { value: 'PAYTECH', label: 'PayTech seul' },
+  { value: 'BICTORYS', label: 'Bictorys seul' },
+]
+const { data: passerelleEtat, refresh: refreshPasserelle } = await useFetch<PasserelleEtat>('/api/admin/transactions/passerelle')
+const passerelleSaving = ref(false)
+const passerelleError = ref('')
+
+function heure(iso: string | null) {
+  if (!iso) return ''
+  return new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }).replace(':', '\u00a0h\u00a0')
+}
+
+const paytechEtat = computed(() => {
+  const e = passerelleEtat.value
+  if (!e) return { tone: 'bg-slate-300', text: '', alert: false }
+  if (!e.paytech.configured) return { tone: 'bg-slate-300', text: 'non configuré', alert: false }
+  if (e.paytech.tripped) {
+    return { tone: 'bg-red-500', text: `en panne depuis ${heure(e.paytech.trippedAt)} · nouvel essai à ${heure(e.paytech.retryAt)}`, alert: true }
+  }
+  if (e.paytech.recentFailures > 0) {
+    return { tone: 'bg-amber-500', text: `${e.paytech.recentFailures} échec(s) récent(s), dernier à ${heure(e.paytech.lastFailureAt)}`, alert: false }
+  }
+  if (e.passerelle === 'BICTORYS') return { tone: 'bg-emerald-500', text: 'en secours', alert: false }
+  return { tone: 'bg-emerald-500', text: 'opérationnel', alert: false }
+})
+
+const bictorysEtat = computed(() => {
+  const e = passerelleEtat.value
+  if (!e || !e.bictorys.configured) return { tone: 'bg-slate-300', text: 'non configuré (clés absentes du .env)' }
+  if (e.passerelle === 'PAYTECH') return { tone: 'bg-slate-300', text: 'désactivé' }
+  if (e.passerelle === 'BICTORYS') return { tone: 'bg-emerald-500', text: 'utilisé en premier' }
+  if (e.paytech.tripped) return { tone: 'bg-emerald-500', text: 'prend le relais' }
+  return { tone: 'bg-emerald-500', text: 'prêt en secours' }
+})
+
+async function choisirPasserelle(value: Passerelle) {
+  if (!passerelleEtat.value || passerelleEtat.value.passerelle === value || passerelleSaving.value) return
+  passerelleSaving.value = true
+  passerelleError.value = ''
+  try {
+    await $fetch('/api/admin/transactions/passerelle', { method: 'PUT', body: { passerelle: value } })
+    await refreshPasserelle()
+  } catch (err) {
+    passerelleError.value = getAdminErrorMessage(err, 'Impossible de changer la passerelle.')
+  } finally {
+    passerelleSaving.value = false
+  }
+}
+
 const search = ref('')
 const statusFilter = ref('')
 const methodFilter = ref('')
@@ -241,6 +300,48 @@ function statusClass(status: string) {
     <main class="flex-1 overflow-y-auto bg-slate-50 p-4 md:p-8">
       <h1 class="admin-page-title">Paiements</h1>
       <p class="admin-page-desc">Historique des transactions, statuts et commissions plateforme.</p>
+
+      <!-- Passerelle de paiement -->
+      <div v-if="passerelleEtat" class="admin-dash-card mt-6 p-5">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-primary">Passerelle de paiement</p>
+            <p class="mt-1 text-xs text-slate-500">
+              En automatique, le site essaie PayTech et bascule sur Bictorys si PayTech ne répond pas.
+            </p>
+            <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="h-2 w-2 rounded-full" :class="paytechEtat.tone" />
+                <b class="text-slate-700">PayTech</b>
+                <span :class="paytechEtat.alert ? 'text-red-600' : 'text-slate-500'">{{ paytechEtat.text }}</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="h-2 w-2 rounded-full" :class="bictorysEtat.tone" />
+                <b class="text-slate-700">Bictorys</b>
+                <span class="text-slate-500">{{ bictorysEtat.text }}</span>
+              </span>
+              <span class="text-slate-400">
+                30 derniers jours : {{ passerelleEtat.trenteJours.paytech }} via PayTech · {{ passerelleEtat.trenteJours.bictorys }} via Bictorys
+              </span>
+            </div>
+            <p v-if="passerelleError" class="mt-2 text-xs font-medium text-red-600">{{ passerelleError }}</p>
+          </div>
+          <div class="grid w-full grid-cols-3 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold sm:inline-flex sm:w-auto sm:text-sm">
+            <button
+              v-for="opt in PASSERELLE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              class="whitespace-nowrap rounded-lg px-2 py-2 transition disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
+              :class="passerelleEtat.passerelle === opt.value ? 'bg-primary text-white shadow-sm' : 'text-slate-600 hover:bg-white'"
+              :disabled="passerelleSaving || (opt.value === 'BICTORYS' && !passerelleEtat.bictorys.configured)"
+              :aria-pressed="passerelleEtat.passerelle === opt.value"
+              @click="choisirPasserelle(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+      </div>
 
       <!-- Stats globales -->
       <div v-if="data?.totals" class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">

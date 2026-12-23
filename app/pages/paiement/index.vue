@@ -55,6 +55,9 @@ onMounted(async () => {
   window.addEventListener('message', onPaytechMessage)
 
   await loadCandidatures()
+  $fetch<{ autreMoyen: boolean }>('/api/paiements/passerelles')
+    .then((r) => { autreMoyen.value = !!r?.autreMoyen })
+    .catch(() => { autreMoyen.value = false })
 
   if (returnStatus.value === 'success') {
     confirmingPayment.value = true
@@ -88,6 +91,8 @@ const confirmingPayment = ref(false)
 const showPaytechModal = ref(false)
 const paytechUrl = ref('')
 const paymentStarted = ref(false)
+// « Payer avec un autre moyen » (Bictorys) : proposé seulement si la passerelle de secours est active
+const autreMoyen = ref(false)
 
 const canPay = computed(
   () => !!dossier.value && dossier.value.status === 'EN_ATTENTE_PAIEMENT',
@@ -151,7 +156,7 @@ function closePaytechModal() {
   paytechUrl.value = ''
 }
 
-async function submitPayment() {
+async function submitPayment(gateway?: 'bictorys') {
   if (!canPay.value || paymentStarted.value) return
 
   paymentStarted.value = true
@@ -162,6 +167,7 @@ async function submitPayment() {
       method: 'POST',
       body: {
         candidatureId: candidatureId.value,
+        ...(gateway ? { gateway } : {}),
       },
     })
     isPaying.value = false
@@ -170,6 +176,12 @@ async function submitPayment() {
   paymentError.value = 'Réponse inattendue de la passerelle de paiement.'
   return
 }
+    if (res.provider === 'bictorys' && res.redirectUrl.startsWith('https://')) {
+      // La page Bictorys ne s'affiche pas correctement dans une fenêtre intégrée : pleine page,
+      // le retour se fait par /paiement/retour qui reprend la vérification.
+      window.location.href = res.redirectUrl
+      return
+    }
     if (res.redirectUrl.startsWith('http')) {
       openPaytechModal(res.redirectUrl)
       pollStatus()
@@ -264,6 +276,18 @@ function retryPayment() {
   navigateTo(`/paiement?candidatureId=${candidatureId.value}`, { replace: true })
 }
 
+/** Après un échec : nouvelle tentative directement chez Bictorys. */
+function payWithOtherMeans() {
+  closePaytechModal()
+  cancelled.value = false
+  confirmingPayment.value = false
+  verifyTimedOut.value = false
+  paymentError.value = ''
+  paymentStarted.value = false
+  navigateTo(`/paiement?candidatureId=${candidatureId.value}`, { replace: true })
+  submitPayment('bictorys')
+}
+
 function onPaytechReturn(status: string, returnedCandidatureId: string) {
   if (returnedCandidatureId && returnedCandidatureId !== candidatureId.value) return
 
@@ -332,7 +356,7 @@ useSeoMeta({ title: 'Paiement  BourseFi' })
       </div>
       <h1 class="font-headline text-3xl font-extrabold text-primary">Paiement confirmé !</h1>
       <p class="mt-3 text-slate-600">
-        PayTech a validé votre paiement pour <span class="font-semibold text-primary">{{ dossier?.programmeTitre }}</span>.
+        Votre paiement a été validé pour <span class="font-semibold text-primary">{{ dossier?.programmeTitre }}</span>.
         Votre attestation complète est désormais débloquée.
       </p>
       <CandidatureApplyStepper class="mt-8 w-full" :current="4" :steps="PAYMENT_STEPS" stacked />
@@ -394,6 +418,14 @@ useSeoMeta({ title: 'Paiement  BourseFi' })
       <div class="mt-8 flex w-full flex-col gap-3 sm:flex-row sm:justify-center">
         <button class="rounded-xl bg-primary px-8 py-4 font-bold text-white shadow-sm transition hover:opacity-95" @click="retryPayment">
           Réessayer le paiement
+        </button>
+        <button
+          v-if="autreMoyen"
+          class="rounded-xl border-2 border-primary bg-white px-8 py-4 font-bold text-primary transition hover:bg-slate-50"
+          @click="payWithOtherMeans"
+        >
+          Payer avec un autre moyen
+          <span class="mt-1 block text-xs font-medium text-slate-500">Wave, Orange Money (Max it) ou carte · via Bictorys</span>
         </button>
         <NuxtLink :to="STUDENT_HOME" class="rounded-xl border border-slate-200 bg-white px-8 py-4 font-bold text-slate-600 transition hover:bg-slate-50">
           Mon espace
@@ -489,7 +521,7 @@ useSeoMeta({ title: 'Paiement  BourseFi' })
           <button
             :disabled="isPaying || !canPay"
             class="mt-5 hidden min-h-[56px] w-full items-center justify-center gap-2 rounded-xl bg-secondary-container py-4 font-extrabold text-primary shadow-sm transition hover:opacity-95 active:scale-[0.99] disabled:opacity-50 lg:flex"
-            @click="submitPayment"
+            @click="submitPayment()"
           >
             <span class="material-symbols-outlined text-[20px]" :class="{ 'animate-spin': isPaying }">{{ isPaying ? 'progress_activity' : 'lock_open' }}</span>
             <span>{{ isPaying ? 'Traitement…' : 'Payer et télécharger mon attestation' }}</span>
@@ -580,7 +612,7 @@ useSeoMeta({ title: 'Paiement  BourseFi' })
       <button
         :disabled="isPaying || !canPay"
         class="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-secondary-container py-4 font-extrabold text-primary shadow-lg transition active:scale-[0.99] disabled:opacity-50"
-        @click="submitPayment"
+        @click="submitPayment()"
       >
         <span class="material-symbols-outlined text-[20px]" :class="{ 'animate-spin': isPaying }">{{ isPaying ? 'progress_activity' : 'lock_open' }}</span>
         <span>{{ isPaying ? 'Traitement…' : 'Payer et télécharger mon attestation' }}</span>

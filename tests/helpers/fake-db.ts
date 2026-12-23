@@ -43,6 +43,7 @@ export function createFakeDb() {
   const programmes: Row[] = []
   const paiements: Row[] = []
   const loginLinks: Row[] = []
+  const paiementSettings: Row[] = []
   const candidatureNotes: Row[] = []
   const calls: { model: string; method: string; args: any }[] = []
 
@@ -178,6 +179,21 @@ export function createFakeDb() {
         paiements.push(row)
         return row
       },
+      findUnique: async (args: any) => paiements.find((p) => matches(p, args.where)) ?? null,
+      // groupBy simplifié : filtre sur status / provider, comptage par provider
+      groupBy: async (args: any) => {
+        const w = args.where ?? {}
+        const rows = paiements.filter((p) => (w.status ? p.status === w.status : true)
+          && (w.provider?.in ? w.provider.in.includes(p.provider) : true))
+        const counts = new Map<string, number>()
+        rows.forEach((r) => counts.set(r.provider, (counts.get(r.provider) ?? 0) + 1))
+        return [...counts].map(([provider, n]) => ({ provider, _count: { _all: n } }))
+      },
+      update: async (args: any) => {
+        const row = paiements.find((p) => matches(p, args.where))
+        Object.assign(row!, args.data)
+        return row
+      },
     },
     loginLink: {
       create: async (args: any) => {
@@ -206,10 +222,19 @@ export function createFakeDb() {
         return row
       },
     },
+    paiementSettings: {
+      findUnique: async (args: any) => paiementSettings.find((r) => matches(r, args.where)) ?? null,
+      upsert: async (args: any) => {
+        let row = paiementSettings.find((r) => matches(r, args.where))
+        if (row) Object.assign(row, args.update)
+        else paiementSettings.push((row = { ...args.create }))
+        return row
+      },
+    },
     auditLog: { create: async () => ({}) },
   }
 
-  return { prisma, users, sessions, candidatures, bourses, etablissements, programmes, paiements, loginLinks, candidatureNotes, calls }
+  return { prisma, users, sessions, candidatures, bourses, etablissements, programmes, paiements, loginLinks, candidatureNotes, paiementSettings, calls }
 }
 
 export type FakeDb = ReturnType<typeof createFakeDb>

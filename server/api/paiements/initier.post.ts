@@ -10,12 +10,22 @@ import {
   requestPayment
 } from '../../utils/paytech'
 import { finalizePaiement } from '../../utils/paiement-finalize'
+import { createCharge, isBictorysConfigured, mapMethodToBictorysType } from '../../utils/bictorys'
+import {
+  PAYTECH_TIMEOUT_MS,
+  gatewayOrder,
+  getPasserelle,
+  recordPaytechFailure,
+  recordPaytechSuccess
+} from '../../utils/payment-gateway'
 import { createLoginLink, paymentReturnPath } from '../../utils/login-link'
 
 const schema = z.object({
   candidatureId: z.string().min(1),
   // Optionnel : si fourni, cible une méthode précise sur PayTech (sinon toutes sont proposées).
-  method: z.string().optional().default('')
+  method: z.string().optional().default(''),
+  // « Payer avec un autre moyen » après un échec : Bictorys en premier.
+  gateway: z.enum(['bictorys']).optional()
 })
 
 function buildRefCommand() {
@@ -71,7 +81,7 @@ export default defineEventHandler(async (event) => {
   const total = (candidature.montantFinal !== null && candidature.montantFinal !== undefined)
     ? candidature.montantFinal
     : effectiveFraisDossier
-  if (total <= 0) {
+  if (total === null || total <= 0) {
     throw createError({ statusCode: 400, statusMessage: 'Aucun frais de dossier a regler.' })
   }
 
@@ -127,9 +137,12 @@ export default defineEventHandler(async (event) => {
     ? await prisma.paiement.update({ where: { id: candidature.paiement.id }, data: paiementData })
     : await prisma.paiement.create({ data: { ...paiementData, candidatureId: candidature.id } })
 
-  // Repli dev : sans clés PayTech, on valide directement (comportement historique).
-  if (!isPaytechConfigured()) {
-    console.warn('[paytech] clés non configurées -> repli dev (validation directe)', {
+  const paytechReady = isPaytechConfigured()
+  const bictorysReady = isBictorysConfigured()
+
+  // Repli dev : aucune passerelle configurée, on valide directement (comportement historique).
+  if (!paytechReady && !bictorysReady) {
+    console.warn('[paiement] aucune passerelle configurée -> repli dev (validation directe)', {
       candidatureId: candidature.id,
       paiementId: paiement.id
     })
@@ -158,46 +171,102 @@ export default defineEventHandler(async (event) => {
   const returnToken = candidature.userId && candidature.userId === user.id && user.role === 'STUDENT'
     ? await createLoginLink({ userId: user.id, candidatureId: candidature.id, purpose: 'PAYMENT_RETURN' })
     : null
-  const result = await requestPayment({
-    itemName: `Frais de dossier - ${candidature.programme.titre}`,
-    itemPrice: total,
-    refCommand,
-    commandName: `BourseFi - ${candidature.programme.titre}`,
-    // Méthode vide => PayTech propose tous les moyens de paiement sur son écran.
-    targetPayment: method ? mapMethodToTarget(method) : undefined,
-    ipnUrl: `${publicSiteUrl}/api/paiements/ipn`,
-    successUrl: `${returnOrigin}${paymentReturnPath(candidature.id, returnToken)}`,
-    cancelUrl: `${returnBase}&status=cancel`,
-    customField: { paiementId: paiement.id, candidatureId: candidature.id },
-    customer: {
-      phone,
-      firstName: candidature.firstName,
-      lastName: candidature.lastName
-    }
+  const successUrl = `${returnOrigin}${paymentReturnPath(candidature.id, returnToken)}`
+  const cancelUrl = `${returnBase}&status=cancel`
+
+  const order = gatewayOrder({
+    passerelle: await getPasserelle(),
+    paytechReady,
+    bictorysReady,
+    prefer: parsed.data.gateway
   })
 
-  if (!result.success || !result.redirectUrl) {
-    console.error('[paytech] échec initiation -> paiement marqué Echec', {
-      candidatureId: candidature.id,
-      paiementId: paiement.id,
-      refCommand,
-      message: result.message
+  let lastMessage = ''
+  for (const [index, gateway] of order.entries()) {
+    const hasFallback = index < order.length - 1
+
+    if (gateway === 'paytech') {
+      const result = await requestPayment({
+        itemName: `Frais de dossier - ${candidature.programme.titre}`,
+        itemPrice: total,
+        refCommand,
+        commandName: `BourseFi - ${candidature.programme.titre}`,
+        // Méthode vide => PayTech propose tous les moyens de paiement sur son écran.
+        targetPayment: method ? mapMethodToTarget(method) : undefined,
+        ipnUrl: `${publicSiteUrl}/api/paiements/ipn`,
+        successUrl,
+        cancelUrl,
+        customField: { paiementId: paiement.id, candidatureId: candidature.id },
+        customer: {
+          phone,
+          firstName: candidature.firstName,
+          lastName: candidature.lastName
+        },
+        // Avec un secours disponible, on n'attend pas indéfiniment un PayTech en panne.
+        timeoutMs: hasFallback ? PAYTECH_TIMEOUT_MS : undefined
+      })
+
+      if (result.success && result.redirectUrl) {
+        recordPaytechSuccess()
+        await prisma.paiement.update({
+          where: { id: paiement.id },
+          data: { provider: 'paytech', token: result.token || null }
+        })
+        console.log('[paytech] initiation OK -> redirection', {
+          candidatureId: candidature.id,
+          paiementId: paiement.id,
+          refCommand
+        })
+        return { ok: true, provider: 'paytech', redirectUrl: result.redirectUrl }
+      }
+
+      recordPaytechFailure(Date.now(), result.message || '')
+      lastMessage = result.message || lastMessage
+      console.error('[paytech] échec initiation', {
+        candidatureId: candidature.id,
+        paiementId: paiement.id,
+        refCommand,
+        message: result.message,
+        secours: hasFallback ? order[index + 1] : 'aucun'
+      })
+      continue
+    }
+
+    // Bictorys exige des adresses de retour en https (en local, retour sur le site public).
+    const bictorysOrigin = returnOrigin.startsWith('https://') ? returnOrigin : publicSiteUrl
+    const charge = await createCharge({
+      amount: total,
+      reference: refCommand,
+      successUrl: `${bictorysOrigin}${paymentReturnPath(candidature.id, returnToken)}`,
+      errorUrl: `${bictorysOrigin}/paiement/retour?candidatureId=${candidature.id}&status=cancel`,
+      paymentType: method ? mapMethodToBictorysType(method) : undefined,
+      customer: { name: fullName, phone, email }
     })
-    await prisma.paiement.update({ where: { id: paiement.id }, data: { status: 'Echec' } })
-    throw createError({
-      statusCode: 502,
-      statusMessage: result.message || 'Impossible de joindre la passerelle de paiement.'
-    })
+    if (charge.success && charge.link) {
+      await prisma.paiement.update({
+        where: { id: paiement.id },
+        data: { provider: 'bictorys', token: charge.chargeId || null, method: method || 'Bictorys' }
+      })
+      console.log('[bictorys] initiation OK -> redirection', {
+        candidatureId: candidature.id,
+        paiementId: paiement.id,
+        refCommand,
+        rang: index + 1,
+        choixEtudiant: parsed.data.gateway === 'bictorys'
+      })
+      return { ok: true, provider: 'bictorys', redirectUrl: charge.link }
+    }
+    lastMessage = lastMessage || charge.message || ''
   }
 
-  if (result.token) {
-    await prisma.paiement.update({ where: { id: paiement.id }, data: { token: result.token } })
-  }
-
-  console.log('[paytech] initiation OK -> redirection', {
+  console.error('[paiement] aucune passerelle disponible -> paiement marqué Echec', {
     candidatureId: candidature.id,
     paiementId: paiement.id,
     refCommand
   })
-  return { ok: true, provider: 'paytech', redirectUrl: result.redirectUrl }
+  await prisma.paiement.update({ where: { id: paiement.id }, data: { status: 'Echec' } })
+  throw createError({
+    statusCode: 502,
+    statusMessage: lastMessage || 'Impossible de joindre la passerelle de paiement.'
+  })
 })
